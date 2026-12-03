@@ -170,6 +170,7 @@ convertForm.addEventListener('submit', async (e) => {
     
     // Render the initial preview pane contents
     renderPreview();
+    setEditorOpen(false);
     
     // Switch views
     showView('editorView');
@@ -394,6 +395,21 @@ const resizer = document.getElementById('paneResizer');
 const leftPane = document.getElementById('leftPane');
 const rightPane = document.getElementById('rightPane');
 const splitPane = document.getElementById('splitPane');
+const editorToggleBtn = document.getElementById('editorToggleBtn');
+
+const setEditorOpen = (open) => {
+  splitPane.classList.toggle('preview-only', !open);
+  editorToggleBtn.setAttribute('aria-pressed', String(open));
+  editorToggleBtn.textContent = open ? 'Hide editor' : 'Edit';
+  editorToggleBtn.setAttribute(
+    'aria-label',
+    open ? 'Hide Markdown editor' : 'Show Markdown editor'
+  );
+};
+
+editorToggleBtn.addEventListener('click', () => {
+  setEditorOpen(splitPane.classList.contains('preview-only'));
+});
 
 let isDragging = false;
 

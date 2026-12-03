@@ -86,14 +86,26 @@
         </div>
       </div>
 
-      <div class="split-pane-container" id="splitPane">
+      <div class="split-pane-container preview-only" id="splitPane">
         <div class="pane pane-left" id="leftPane">
           <div class="pane-header">Editor (Raw MD)</div>
           <textarea id="markdownEditor" spellcheck="false" placeholder="Edit markdown here..."></textarea>
         </div>
         <div class="resizer" id="paneResizer"></div>
         <div class="pane pane-right" id="rightPane">
-          <div class="pane-header">Preview</div>
+          <div class="pane-header">
+            <span>Preview</span>
+            <div class="pane-actions">
+              <button
+                id="editorToggleBtn"
+                class="pane-action-btn"
+                type="button"
+                aria-pressed="false"
+                aria-controls="leftPane"
+                aria-label="Show Markdown editor"
+              >Edit</button>
+            </div>
+          </div>
           <div class="preview-body markdown-body" id="markdownPreview"></div>
         </div>
       </div>

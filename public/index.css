@@ -511,6 +511,44 @@ html[data-theme="light"] .moon-icon { display: block; }
   align-items: center;
 }
 
+.pane-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.pane-action-btn {
+  background: none;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  padding: var(--space-xxs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.pane-action-btn:hover {
+  background-color: var(--color-accent-subtle);
+  border-color: var(--color-accent);
+}
+
+.pane-action-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.split-pane-container.preview-only .pane-left,
+.split-pane-container.preview-only .resizer {
+  display: none;
+}
+
+.split-pane-container.preview-only .pane-right {
+  border-left: none;
+}
+
 #markdownEditor {
   flex: 1;
   border: none;
