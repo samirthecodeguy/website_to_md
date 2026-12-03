@@ -2,11 +2,14 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import { processUrl } from './lib/converter.js';
 import { listDirectory, getDrives, getDefaultDir, safeResolve } from './lib/file-browser.js';
+import { resolveChildPath } from './lib/safe-path.js';
 import * as history from './lib/history.js';
 
 const activeTempDirs = new Set();
+const conversionDirs = new Map();
 
 const cleanupTempDirs = async () => {
   console.log('\nCleaning up temp directories...');
@@ -20,14 +23,23 @@ const cleanupTempDirs = async () => {
   process.exit(0);
 };
 
-process.on('SIGINT', cleanupTempDirs);
-process.on('SIGTERM', cleanupTempDirs);
+/**
+ * Registers a conversion's temporary image directory and returns an opaque id.
+ * @param {string} tempDir
+ * @returns {string}
+ */
+export function registerConversion(tempDir) {
+  activeTempDirs.add(tempDir);
+  const id = crypto.randomUUID();
+  conversionDirs.set(id, tempDir);
+  return id;
+}
 
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Security headers middleware
@@ -61,11 +73,14 @@ app.post('/api/convert', async (req, res) => {
 
     const { markdown, metadata, images, tempDir } = await processUrl(url);
 
-    if (tempDir) {
-      activeTempDirs.add(tempDir);
-    }
+    const conversionId = tempDir ? registerConversion(tempDir) : null;
 
-    res.json({ markdown, metadata, images: images || [] });
+    res.json({
+      markdown,
+      metadata,
+      conversionId,
+      images: (images || []).map(({ tempPath, ...image }) => image)
+    });
   } catch (error) {
     console.error('Conversion error:', error);
     
@@ -91,6 +106,31 @@ app.post('/api/convert', async (req, res) => {
       }
     });
   }
+});
+
+// Serve an image downloaded for a specific conversion.
+app.get('/api/conversions/:id/images/:filename', (req, res) => {
+  const tempDir = conversionDirs.get(req.params.id);
+  if (!tempDir) {
+    return res.status(404).json({
+      error: { code: 'NOT_FOUND', message: 'Conversion not found' }
+    });
+  }
+
+  const filePath = resolveChildPath(tempDir, req.params.filename);
+  if (!filePath) {
+    return res.status(400).json({
+      error: { code: 'INVALID_FILENAME', message: 'Invalid image filename' }
+    });
+  }
+
+  res.sendFile(filePath, (err) => {
+    if (err && !res.headersSent) {
+      res.status(404).json({
+        error: { code: 'IMAGE_NOT_FOUND', message: 'Image not found' }
+      });
+    }
+  });
 });
 
 // --- Phase 4 Routes ---
@@ -198,6 +238,34 @@ app.post('/api/save', async (req, res) => {
   }
 });
 
+// API Route to record a client-side save
+app.post('/api/history', async (req, res) => {
+  try {
+    const { url, title, savePath, filename, imageCount } = req.body;
+
+    if (!filename || typeof filename !== 'string') {
+      return res.status(400).json({
+        error: { code: 'INVALID_HISTORY', message: 'Filename is required' }
+      });
+    }
+
+    const entry = await history.addEntry({
+      url: typeof url === 'string' ? url : '',
+      title: typeof title === 'string' ? title : 'Untitled',
+      savePath: typeof savePath === 'string' && savePath ? savePath : 'Selected folder',
+      filename,
+      imageCount: Number.isInteger(imageCount) && imageCount >= 0 ? imageCount : 0
+    });
+
+    res.status(201).json({ entry });
+  } catch (error) {
+    console.error('History save error:', error);
+    res.status(500).json({
+      error: { code: 'HISTORY_ERROR', message: error.message }
+    });
+  }
+});
+
 // API Route to get history
 app.get('/api/history', async (req, res) => {
   try {
@@ -221,6 +289,13 @@ app.delete('/api/history/:id', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
-});
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+
+if (isMainModule) {
+  process.on('SIGINT', cleanupTempDirs);
+  process.on('SIGTERM', cleanupTempDirs);
+
+  app.listen(PORT, () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+}
