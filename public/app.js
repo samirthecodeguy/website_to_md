@@ -214,13 +214,21 @@ const showToast = (message, type = 'success') => {
 // Save Markdown to a folder chosen on this computer
 const recordHistory = async ({ url, title, savePath, filename, imageCount }) => {
   try {
-    await fetch('/api/history', {
+    const res = await fetch('/api/history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url, title, savePath, filename, imageCount })
     });
+
+    if (!res.ok) {
+      console.warn(`Failed to record history: HTTP ${res.status}`);
+      return false;
+    }
+
+    return true;
   } catch (err) {
     console.warn('Failed to record history:', err);
+    return false;
   }
 };
 
@@ -236,13 +244,17 @@ const downloadMarkdown = async (filename, markdown) => {
   URL.revokeObjectURL(url);
 
   if (currentConversionData) {
-    await recordHistory({
+    const historyRecorded = await recordHistory({
       url: currentConversionData.url,
       title: currentConversionData.title,
       savePath: 'Browser downloads',
       filename,
       imageCount: 0
     });
+
+    if (!historyRecorded) {
+      showToast('Downloaded the Markdown, but could not record it in history.', 'error');
+    }
   }
 };
 
@@ -253,8 +265,14 @@ const saveMarkdownToClient = async () => {
   const filename = sanitizeFilename(saveFilenameInput.value || currentConversionData.title);
   saveFilenameInput.value = filename;
 
-  if (typeof window.showDirectoryPicker !== 'function') {
-    showToast('Native folder picker is unavailable. Downloading the Markdown to your browser downloads instead.', 'error');
+  const pickerAvailable =
+    window.isSecureContext !== false && typeof window.showDirectoryPicker === 'function';
+
+  if (!pickerAvailable) {
+    showToast(
+      'Native folder picker is unavailable here. Downloading only the Markdown; images are not saved in this fallback.',
+      'error'
+    );
     await downloadMarkdown(filename, currentConversionData.markdown);
     return;
   }
@@ -267,9 +285,18 @@ const saveMarkdownToClient = async () => {
       startIn: 'downloads'
     });
   } catch (err) {
-    if (err.name !== 'AbortError') {
-      showToast(err.message || 'Could not open the folder picker.', 'error');
+    if (err?.name === 'AbortError') return;
+
+    if (!window.isSecureContext || err?.name === 'SecurityError' || err?.name === 'NotSupportedError') {
+      showToast(
+        'The native folder picker is unavailable here. Downloading only the Markdown; images are not saved in this fallback.',
+        'error'
+      );
+      await downloadMarkdown(filename, currentConversionData.markdown);
+      return;
     }
+
+    showToast(err?.message || 'Could not open the folder picker.', 'error');
     return;
   }
 
@@ -290,28 +317,32 @@ const saveMarkdownToClient = async () => {
     let savedImageCount = 0;
 
     if (successfulImages.length > 0 && currentConversionData.conversionId) {
-      const imagesDir = await dirHandle.getDirectoryHandle('images', { create: true });
+      try {
+        const imagesDir = await dirHandle.getDirectoryHandle('images', { create: true });
 
-      for (const img of successfulImages) {
-        try {
-          const imageRes = await fetch(
-            `/api/conversions/${encodeURIComponent(currentConversionData.conversionId)}/images/${encodeURIComponent(img.filename)}`
-          );
-          if (!imageRes.ok) throw new Error(`HTTP ${imageRes.status}`);
+        for (const img of successfulImages) {
+          try {
+            const imageRes = await fetch(
+              `/api/conversions/${encodeURIComponent(currentConversionData.conversionId)}/images/${encodeURIComponent(img.filename)}`
+            );
+            if (!imageRes.ok) throw new Error(`HTTP ${imageRes.status}`);
 
-          const blob = await imageRes.blob();
-          const imageHandle = await imagesDir.getFileHandle(img.filename, { create: true });
-          const imageWritable = await imageHandle.createWritable();
-          await imageWritable.write(blob);
-          await imageWritable.close();
-          savedImageCount++;
-        } catch (err) {
-          console.warn(`Failed to save image ${img.filename}:`, err);
+            const blob = await imageRes.blob();
+            const imageHandle = await imagesDir.getFileHandle(img.filename, { create: true });
+            const imageWritable = await imageHandle.createWritable();
+            await imageWritable.write(blob);
+            await imageWritable.close();
+            savedImageCount++;
+          } catch (err) {
+            console.warn(`Failed to save image ${img.filename}:`, err);
+          }
         }
+      } catch (err) {
+        console.warn('Failed to save conversion images:', err);
       }
     }
 
-    await recordHistory({
+    const historyRecorded = await recordHistory({
       url: currentConversionData.url,
       title: currentConversionData.title,
       savePath: dirHandle.name,
@@ -323,9 +354,14 @@ const saveMarkdownToClient = async () => {
       `Saved ${filename}${savedImageCount ? ` with ${savedImageCount} image(s)` : ''} to "${dirHandle.name}".`,
       'success'
     );
+
+    if (!historyRecorded) {
+      showToast('Saved the file, but could not record it in history.', 'error');
+    }
+
     window.location.hash = '#history';
   } catch (err) {
-    showToast(err.message || 'Failed to save Markdown.', 'error');
+    showToast(err?.message || 'Failed to save Markdown.', 'error');
   } finally {
     editorSaveBtn.disabled = false;
     if (saveBtnSpan) saveBtnSpan.textContent = originalLabel;
@@ -349,10 +385,13 @@ const loadHistory = async () => {
       return;
     }
     
-    historyGrid.innerHTML = entries.map(entry => `
+    historyGrid.innerHTML = entries.map(entry => {
+      const status = escapeHtml(String(entry.status || 'unknown'));
+
+      return `
       <div class="history-card glass-card">
         <div class="card-header">
-          <span class="status-badge status-${entry.status}">${entry.status}</span>
+          <span class="status-badge status-${status}">${status}</span>
           <button class="icon-btn delete-btn" data-id="${entry.id}" aria-label="Delete entry">🗑️</button>
         </div>
         <h3 class="card-title">${escapeHtml(entry.title)}</h3>
@@ -363,7 +402,8 @@ const loadHistory = async () => {
         </div>
         <div class="card-path">💾 ${escapeHtml(entry.savePath + '/' + entry.filename)}</div>
       </div>
-    `).join('');
+    `;
+    }).join('');
     
     // Add delete listeners
     document.querySelectorAll('.delete-btn').forEach(btn => {

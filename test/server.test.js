@@ -47,6 +47,79 @@ test('serves registered conversion images and rejects missing images or ids', as
   assert.equal(unknown.status, 404);
 });
 
+test('rejects encoded traversal attempts on the image endpoint', async () => {
+  const id = registerConversion(imageDir);
+  const secretDir = path.dirname(imageDir);
+  await fs.writeFile(path.join(secretDir, 'web2md-secret.txt'), 'secret');
+
+  for (const filename of ['%2e%2e%2fweb2md-secret.txt', '..%2Fweb2md-secret.txt', '..%5Cweb2md-secret.txt']) {
+    const response = await fetch(`${baseUrl}/api/conversions/${id}/images/${filename}`);
+    assert.ok([400, 404].includes(response.status), `${filename} returned ${response.status}`);
+  }
+});
+
+test('removes the legacy server-side filesystem endpoints', async () => {
+  const save = await fetch(`${baseUrl}/api/save`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      markdown: '# x',
+      images: [],
+      savePath: path.join(historyDir, 'does-not-exist'),
+      filename: 'x.md'
+    })
+  });
+  assert.equal(save.status, 404);
+
+  const browse = await fetch(`${baseUrl}/api/browse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ getDrives: true })
+  });
+  assert.equal(browse.status, 404);
+});
+
+test('rejects non-http history urls and path-like save folders', async () => {
+  const badUrl = await fetch(`${baseUrl}/api/history`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: 'javascript:alert(1)',
+      title: 'Bad',
+      savePath: 'Downloads',
+      filename: 'bad.md',
+      imageCount: 0
+    })
+  });
+  assert.equal(badUrl.status, 400);
+
+  const badSavePath = await fetch(`${baseUrl}/api/history`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: 'https://example.com/article',
+      title: 'Bad',
+      savePath: '../escape',
+      filename: 'bad.md',
+      imageCount: 0
+    })
+  });
+  assert.equal(badSavePath.status, 400);
+
+  const absoluteSavePath = await fetch(`${baseUrl}/api/history`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: 'https://example.com/article',
+      title: 'Bad',
+      savePath: '/etc',
+      filename: 'bad.md',
+      imageCount: 0
+    })
+  });
+  assert.equal(absoluteSavePath.status, 400);
+});
+
 test('records and lists a client-side save in history', async () => {
   const saved = await fetch(`${baseUrl}/api/history`, {
     method: 'POST',

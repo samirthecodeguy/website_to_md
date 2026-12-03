@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { processUrl } from './lib/converter.js';
-import { listDirectory, getDrives, getDefaultDir, safeResolve } from './lib/file-browser.js';
 import { resolveChildPath } from './lib/safe-path.js';
 import * as history from './lib/history.js';
 
@@ -33,6 +32,38 @@ export function registerConversion(tempDir) {
   const id = crypto.randomUUID();
   conversionDirs.set(id, tempDir);
   return id;
+}
+
+/**
+ * A history folder label must be a single folder name, never a path.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isSafeFolderName(value) {
+  return (
+    value.length > 0 &&
+    value.length <= 255 &&
+    value !== '.' &&
+    value !== '..' &&
+    !value.includes('\0') &&
+    !/[\\/]/.test(value) &&
+    !path.isAbsolute(value)
+  );
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isSafeFilename(value) {
+  return (
+    value.length > 0 &&
+    value !== '.' &&
+    value !== '..' &&
+    path.basename(value) === value &&
+    !/[\\/]/.test(value) &&
+    !value.includes('\0')
+  );
 }
 
 
@@ -135,124 +166,43 @@ app.get('/api/conversions/:id/images/:filename', (req, res) => {
 
 // --- Phase 4 Routes ---
 
-// API Route to browse directories
-app.post('/api/browse', async (req, res) => {
-  try {
-    const { dirPath, getDrives: reqGetDrives } = req.body;
-    
-    if (reqGetDrives) {
-      const drives = await getDrives();
-      return res.json({ drives, defaultDir: getDefaultDir() });
-    }
-    
-    const targetDir = dirPath ? safeResolve('/', dirPath) : getDefaultDir();
-    const result = await listDirectory(targetDir);
-    res.json(result);
-  } catch (error) {
-    console.error('Browse error:', error);
-    res.status(400).json({
-      error: {
-        code: 'BROWSE_ERROR',
-        message: error.message
-      }
-    });
-  }
-});
-
-// API Route to save markdown and images
-app.post('/api/save', async (req, res) => {
-  try {
-    const { markdown, images, savePath, filename, url, title } = req.body;
-    
-    if (!savePath || !filename) {
-      throw new Error('Save path and filename are required');
-    }
-    
-    // Sanitize filename
-    const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-    if (!safeFilename.endsWith('.md')) {
-      throw new Error('Filename must end with .md');
-    }
-    
-    // Resolve and validate save directory
-    const resolvedSavePath = safeResolve('/', savePath);
-    
-    // Check if directory exists
-    try {
-      const stat = await fs.stat(resolvedSavePath);
-      if (!stat.isDirectory()) throw new Error('Save path is not a directory');
-    } catch (e) {
-      throw new Error('Save directory does not exist or is inaccessible');
-    }
-    
-    // Create atomic write function (write to temp then rename)
-    const writeAtomically = async (targetPath, content) => {
-      const tempPath = targetPath + '.tmp.' + Date.now();
-      await fs.writeFile(tempPath, content, 'utf8');
-      await fs.rename(tempPath, targetPath);
-    };
-
-    // Save markdown file
-    const mdFilePath = path.join(resolvedSavePath, safeFilename);
-    await writeAtomically(mdFilePath, markdown);
-    
-    let savedImageCount = 0;
-    
-    // Save images
-    if (images && images.length > 0) {
-      const imagesDir = path.join(resolvedSavePath, 'images');
-      await fs.mkdir(imagesDir, { recursive: true });
-      
-      for (const img of images) {
-        if (img.tempPath) {
-          const destPath = path.join(imagesDir, img.filename);
-          // Copy from tempPath
-          try {
-            await fs.copyFile(img.tempPath, destPath);
-            savedImageCount++;
-          } catch (e) {
-            console.warn(`Failed to copy image ${img.filename}:`, e);
-          }
-        }
-      }
-    }
-    
-    // Add to history
-    const entry = await history.addEntry({
-      url,
-      title,
-      savePath: resolvedSavePath,
-      filename: safeFilename,
-      imageCount: savedImageCount
-    });
-    
-    res.json({ success: true, entry, mdFilePath });
-  } catch (error) {
-    console.error('Save error:', error);
-    res.status(500).json({
-      error: {
-        code: 'SAVE_FAILED',
-        message: error.message
-      }
-    });
-  }
-});
-
 // API Route to record a client-side save
 app.post('/api/history', async (req, res) => {
   try {
     const { url, title, savePath, filename, imageCount } = req.body;
 
-    if (!filename || typeof filename !== 'string') {
+    if (typeof filename !== 'string' || !isSafeFilename(filename)) {
       return res.status(400).json({
-        error: { code: 'INVALID_HISTORY', message: 'Filename is required' }
+        error: { code: 'INVALID_HISTORY', message: 'A safe filename is required' }
+      });
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return res.status(400).json({
+        error: { code: 'INVALID_HISTORY', message: 'A valid http(s) URL is required' }
+      });
+    }
+
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return res.status(400).json({
+        error: { code: 'INVALID_HISTORY', message: 'A valid http(s) URL is required' }
+      });
+    }
+
+    const folderName = typeof savePath === 'string' ? savePath.trim() : '';
+    if (folderName && !isSafeFolderName(folderName)) {
+      return res.status(400).json({
+        error: { code: 'INVALID_HISTORY', message: 'Save path must be a folder name' }
       });
     }
 
     const entry = await history.addEntry({
-      url: typeof url === 'string' ? url : '',
+      url: parsedUrl.href,
       title: typeof title === 'string' ? title : 'Untitled',
-      savePath: typeof savePath === 'string' && savePath ? savePath : 'Selected folder',
+      savePath: folderName || 'Selected folder',
       filename,
       imageCount: Number.isInteger(imageCount) && imageCount >= 0 ? imageCount : 0
     });
