@@ -105,3 +105,84 @@ test('editor view opens preview-only and the toggle reveals the editor', async (
 
   window.close();
 });
+
+test('copy button puts the edited markdown on the clipboard', async () => {
+  const dom = createAppDom();
+  const { window } = dom;
+  const { document } = window;
+  await convert(window, document);
+
+  const writes = [];
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text) => writes.push(text) }
+  });
+
+  const edited = '# Edited title\n\nEdited body.';
+  document.getElementById('markdownEditor').value = edited;
+  document.getElementById('copyMarkdownBtn').click();
+
+  await waitFor(() => writes.length === 1, 'clipboard write');
+  assert.equal(writes[0], edited);
+  await waitFor(
+    () => document.getElementById('copyMarkdownBtn').textContent === 'Copied',
+    'copy feedback'
+  );
+  assert.equal(document.getElementById('copyMarkdownBtn').textContent, 'Copied');
+
+  window.close();
+});
+
+test('copy falls back when the Clipboard API is denied', async () => {
+  const dom = createAppDom();
+  const { window } = dom;
+  const { document } = window;
+  await convert(window, document);
+
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => { throw new Error('denied'); } }
+  });
+
+  let fallbackValue = null;
+  window.console.warn = () => {};
+  document.execCommand = (command) => {
+    if (command !== 'copy') return false;
+    fallbackValue = document.querySelector('textarea[readonly]')?.value ?? null;
+    return true;
+  };
+
+  document.getElementById('markdownEditor').value = '# Fallback copy';
+  document.getElementById('copyMarkdownBtn').click();
+
+  await waitFor(() => fallbackValue === '# Fallback copy', 'fallback copy');
+  assert.equal(fallbackValue, '# Fallback copy');
+
+  window.close();
+});
+
+test('copy reports an error when no clipboard method works', async () => {
+  const dom = createAppDom();
+  const { window } = dom;
+  const { document } = window;
+  await convert(window, document);
+
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: undefined
+  });
+  document.execCommand = () => false;
+
+  document.getElementById('copyMarkdownBtn').click();
+
+  await waitFor(
+    () => {
+      const toast = document.querySelector('.toast-error');
+      return Boolean(toast && toast.textContent.toLowerCase().includes('clipboard'));
+    },
+    'error toast'
+  );
+  assert.equal(document.getElementById('copyMarkdownBtn').textContent, 'Copy');
+
+  window.close();
+});

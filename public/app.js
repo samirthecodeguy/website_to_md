@@ -411,6 +411,49 @@ editorToggleBtn.addEventListener('click', () => {
   setEditorOpen(splitPane.classList.contains('preview-only'));
 });
 
+const copyMarkdownBtn = document.getElementById('copyMarkdownBtn');
+const COPY_FEEDBACK_MS = 1500;
+let copyFeedbackTimer;
+
+const copyText = async (text) => {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch (err) {
+      console.warn('Clipboard API failed, trying fallback:', err);
+    }
+  }
+
+  const helper = document.createElement('textarea');
+  helper.value = text;
+  helper.setAttribute('readonly', '');
+  helper.style.position = 'fixed';
+  helper.style.top = '-9999px';
+  document.body.appendChild(helper);
+  helper.select();
+  const copied = document.execCommand('copy');
+  helper.remove();
+
+  if (!copied) throw new Error('Could not access the clipboard.');
+};
+
+const copyMarkdown = async () => {
+  try {
+    await copyText(markdownEditor.value);
+    copyMarkdownBtn.textContent = 'Copied';
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = setTimeout(() => {
+      copyMarkdownBtn.textContent = 'Copy';
+    }, COPY_FEEDBACK_MS);
+    showToast('Markdown copied to clipboard.');
+  } catch (err) {
+    showToast(err.message || 'Could not copy Markdown.', 'error');
+  }
+};
+
+copyMarkdownBtn.addEventListener('click', copyMarkdown);
+
 let isDragging = false;
 
 const startResize = () => {
