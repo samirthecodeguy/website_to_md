@@ -1,4 +1,5 @@
 // Theme Manager
+const { sanitizeFilename } = window.Web2MDSaveUtils;
 const themeToggle = document.getElementById('themeToggle');
 
 const getPreferredTheme = () => {
@@ -74,6 +75,7 @@ const markdownEditor = document.getElementById('markdownEditor');
 const markdownPreview = document.getElementById('markdownPreview');
 const editorBackBtn = document.getElementById('editorBackBtn');
 const editorSaveBtn = document.getElementById('editorSaveBtn');
+const saveFilenameInput = document.getElementById('saveFilenameInput');
 
 // Helper to escape HTML safely for textual output error messages
 const escapeHtml = (text) => {
@@ -156,13 +158,15 @@ convertForm.addEventListener('submit', async (e) => {
       url: url,
       title: data.metadata?.title || 'Untitled Document',
       markdown: data.markdown,
-      images: data.images || []
+      images: data.images || [],
+      conversionId: data.conversionId || null
     };
 
     // Populate Editor view contents
     docTitle.textContent = currentConversionData.title;
     docSource.textContent = data.metadata?.source || url;
     markdownEditor.value = data.markdown;
+    saveFilenameInput.value = sanitizeFilename(currentConversionData.title);
     
     // Render the initial preview pane contents
     renderPreview();
@@ -206,154 +210,128 @@ const showToast = (message, type = 'success') => {
   }, 3000);
 };
 
-// Directory Picker Modal
-const dirPickerModal = document.getElementById('dirPickerModal');
-const closeDirPickerBtn = document.getElementById('closeDirPickerBtn');
-const cancelDirPickerBtn = document.getElementById('cancelDirPickerBtn');
-const confirmSaveBtn = document.getElementById('confirmSaveBtn');
-const dirList = document.getElementById('dirList');
-const dirBreadcrumbs = document.getElementById('dirBreadcrumbs');
-const saveFilename = document.getElementById('saveFilename');
-const driveSelect = document.getElementById('driveSelect');
-
-let currentBrowsePath = null;
-
-const openDirPicker = async () => {
-  dirPickerModal.style.display = 'flex';
-  const defaultFilename = (docTitle.textContent.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'converted') + '.md';
-  saveFilename.value = defaultFilename;
-  
-  // Initial load
-  await loadDirectory(null, true);
-};
-
-const closeDirPicker = () => {
-  dirPickerModal.style.display = 'none';
-};
-
-closeDirPickerBtn.addEventListener('click', closeDirPicker);
-cancelDirPickerBtn.addEventListener('click', closeDirPicker);
-
-editorSaveBtn.addEventListener('click', () => {
-  // Update markdown in case user edited it
-  if (currentConversionData) {
-    currentConversionData.markdown = markdownEditor.value;
-  }
-  openDirPicker();
-});
-
-const loadDirectory = async (dirPath = null, getDrives = false) => {
+// Save Markdown to a folder chosen on this computer
+const recordHistory = async ({ url, title, savePath, filename, imageCount }) => {
   try {
-    const res = await fetch('/api/browse', {
+    await fetch('/api/history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dirPath, getDrives })
+      body: JSON.stringify({ url, title, savePath, filename, imageCount })
     });
-    const data = await res.json();
-    
-    if (!res.ok) throw new Error(data.error?.message || 'Failed to load directory');
-    
-    if (getDrives && data.drives) {
-      if (data.drives.length > 1) {
-        driveSelect.style.display = 'block';
-        driveSelect.innerHTML = data.drives.map(d => `<option value="${d}">${d}</option>`).join('');
-      } else {
-        driveSelect.style.display = 'none';
-      }
-      currentBrowsePath = data.defaultDir;
-      await loadDirectory(currentBrowsePath, false);
-      return;
-    }
-    
-    currentBrowsePath = data.path;
-    renderDirPicker(data);
   } catch (err) {
-    showToast(err.message, 'error');
+    console.warn('Failed to record history:', err);
   }
 };
 
-driveSelect.addEventListener('change', (e) => {
-  loadDirectory(e.target.value, false);
-});
+const downloadMarkdown = async (filename, markdown) => {
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 
-const renderDirPicker = (data) => {
-  // Breadcrumbs
-  const parts = data.path.split(/[\/\\]/).filter(Boolean);
-  let html = `<span class="crumb" data-path="/">/</span>`;
-  let currentAccumulatedPath = data.path.startsWith('/') ? '' : (data.path.split(/[\/\\]/)[0] + '\\'); // basic windows handling
-  
-  parts.forEach((part, i) => {
-    const isWin = data.path.includes('\\');
-    const sep = isWin ? '\\' : '/';
-    if (i === 0 && isWin && part.endsWith(':')) {
-       currentAccumulatedPath = part + sep;
-    } else {
-       currentAccumulatedPath += (currentAccumulatedPath.endsWith(sep) ? '' : sep) + part;
-    }
-    html += `<span class="crumb-separator">›</span><span class="crumb" data-path="${currentAccumulatedPath}">${part}</span>`;
-  });
-  dirBreadcrumbs.innerHTML = html;
-  
-  // Clickable breadcrumbs
-  dirBreadcrumbs.querySelectorAll('.crumb').forEach(crumb => {
-    crumb.addEventListener('click', () => loadDirectory(crumb.dataset.path, false));
-  });
-  
-  // List
-  dirList.innerHTML = '';
-  if (data.parent) {
-    const upBtn = document.createElement('div');
-    upBtn.className = 'dir-item';
-    upBtn.innerHTML = `📁 .. (Go Up)`;
-    upBtn.addEventListener('click', () => loadDirectory(data.parent, false));
-    dirList.appendChild(upBtn);
-  }
-  
-  data.directories.forEach(dir => {
-    const el = document.createElement('div');
-    el.className = 'dir-item';
-    el.innerHTML = `📁 ${dir.name}`;
-    el.addEventListener('click', () => loadDirectory(dir.path, false));
-    dirList.appendChild(el);
-  });
-};
-
-// Confirm Save
-confirmSaveBtn.addEventListener('click', async () => {
-  if (!currentConversionData || !currentBrowsePath) return;
-  
-  confirmSaveBtn.disabled = true;
-  confirmSaveBtn.textContent = 'Saving...';
-  
-  try {
-    const payload = {
-      markdown: currentConversionData.markdown,
-      images: currentConversionData.images,
-      savePath: currentBrowsePath,
-      filename: saveFilename.value,
+  if (currentConversionData) {
+    await recordHistory({
       url: currentConversionData.url,
-      title: currentConversionData.title
-    };
-    
-    const res = await fetch('/api/save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      title: currentConversionData.title,
+      savePath: 'Browser downloads',
+      filename,
+      imageCount: 0
     });
-    
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || 'Failed to save');
-    
-    showToast('Saved successfully!', 'success');
-    closeDirPicker();
+  }
+};
+
+const saveMarkdownToClient = async () => {
+  if (!currentConversionData) return;
+
+  currentConversionData.markdown = markdownEditor.value;
+  const filename = sanitizeFilename(saveFilenameInput.value || currentConversionData.title);
+  saveFilenameInput.value = filename;
+
+  if (typeof window.showDirectoryPicker !== 'function') {
+    showToast('Native folder picker is unavailable. Downloading the Markdown to your browser downloads instead.', 'error');
+    await downloadMarkdown(filename, currentConversionData.markdown);
+    return;
+  }
+
+  let dirHandle;
+  try {
+    dirHandle = await window.showDirectoryPicker({
+      id: 'web2md-save',
+      mode: 'readwrite',
+      startIn: 'downloads'
+    });
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      showToast(err.message || 'Could not open the folder picker.', 'error');
+    }
+    return;
+  }
+
+  const saveBtnSpan = editorSaveBtn.querySelector('span');
+  const originalLabel = saveBtnSpan?.textContent || 'Save Markdown';
+  editorSaveBtn.disabled = true;
+  if (saveBtnSpan) saveBtnSpan.textContent = 'Saving...';
+
+  try {
+    const mdHandle = await dirHandle.getFileHandle(filename, { create: true });
+    const mdWritable = await mdHandle.createWritable();
+    await mdWritable.write(currentConversionData.markdown);
+    await mdWritable.close();
+
+    const successfulImages = (currentConversionData.images || []).filter(
+      (img) => img.status === 'fulfilled' && img.filename
+    );
+    let savedImageCount = 0;
+
+    if (successfulImages.length > 0 && currentConversionData.conversionId) {
+      const imagesDir = await dirHandle.getDirectoryHandle('images', { create: true });
+
+      for (const img of successfulImages) {
+        try {
+          const imageRes = await fetch(
+            `/api/conversions/${encodeURIComponent(currentConversionData.conversionId)}/images/${encodeURIComponent(img.filename)}`
+          );
+          if (!imageRes.ok) throw new Error(`HTTP ${imageRes.status}`);
+
+          const blob = await imageRes.blob();
+          const imageHandle = await imagesDir.getFileHandle(img.filename, { create: true });
+          const imageWritable = await imageHandle.createWritable();
+          await imageWritable.write(blob);
+          await imageWritable.close();
+          savedImageCount++;
+        } catch (err) {
+          console.warn(`Failed to save image ${img.filename}:`, err);
+        }
+      }
+    }
+
+    await recordHistory({
+      url: currentConversionData.url,
+      title: currentConversionData.title,
+      savePath: dirHandle.name,
+      filename,
+      imageCount: savedImageCount
+    });
+
+    showToast(
+      `Saved ${filename}${savedImageCount ? ` with ${savedImageCount} image(s)` : ''} to "${dirHandle.name}".`,
+      'success'
+    );
     window.location.hash = '#history';
   } catch (err) {
-    showToast(err.message, 'error');
+    showToast(err.message || 'Failed to save Markdown.', 'error');
   } finally {
-    confirmSaveBtn.disabled = false;
-    confirmSaveBtn.textContent = 'Save Here';
+    editorSaveBtn.disabled = false;
+    if (saveBtnSpan) saveBtnSpan.textContent = originalLabel;
   }
-});
+};
+
+editorSaveBtn.addEventListener('click', saveMarkdownToClient);
 
 // History Logic
 const loadHistory = async () => {

@@ -72,9 +72,18 @@
           <h2 id="docTitle">Document</h2>
           <span id="docSource" class="doc-source-badge">source</span>
         </div>
-        <button id="editorSaveBtn" class="primary-btn save-btn">
-          <span>Save Markdown</span>
-        </button>
+        <div class="save-controls">
+          <input
+            type="text"
+            id="saveFilenameInput"
+            class="save-filename-input"
+            value="article.md"
+            aria-label="Markdown filename"
+          />
+          <button id="editorSaveBtn" class="primary-btn save-btn">
+            <span>Save Markdown</span>
+          </button>
+        </div>
       </div>
 
       <div class="split-pane-container" id="splitPane">
@@ -102,33 +111,7 @@
     </section>
   </main>
 
-  <!-- Modals and Toasts -->
-  <div id="dirPickerModal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="dirPickerTitle">
-    <div class="modal-content glass-card">
-      <div class="modal-header">
-        <h3 id="dirPickerTitle">Choose Save Location</h3>
-        <button id="closeDirPickerBtn" class="icon-btn close-btn" aria-label="Close modal">×</button>
-      </div>
-      <div class="modal-body">
-        <div class="dir-picker-controls">
-          <select id="driveSelect" class="drive-select" style="display: none;" aria-label="Select Drive"></select>
-          <div id="dirBreadcrumbs" class="dir-breadcrumbs"></div>
-        </div>
-        <div id="dirList" class="dir-list">
-          <!-- Directories injected here -->
-        </div>
-        <div class="filename-input-group">
-          <label for="saveFilename">Filename:</label>
-          <input type="text" id="saveFilename" value="article.md" />
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button id="cancelDirPickerBtn" class="secondary-btn">Cancel</button>
-        <button id="confirmSaveBtn" class="primary-btn">Save Here</button>
-      </div>
-    </div>
-  </div>
-
+  <!-- Toasts -->
   <div id="toastContainer" class="toast-container"></div>
 
   <footer class="app-footer">
@@ -141,7 +124,8 @@
   <!-- CDNs for Markdown parsing & sanitization -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"></script>
-  <!-- Main application entry point -->
+  <!-- Save helpers and main application entry point -->
+  <script src="/save-utils.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
