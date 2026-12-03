@@ -395,7 +395,7 @@ const loadHistory = async () => {
           <button class="icon-btn delete-btn" data-id="${entry.id}" aria-label="Delete entry">🗑️</button>
         </div>
         <h3 class="card-title">${escapeHtml(entry.title)}</h3>
-        <a href="${escapeHtml(entry.url)}" target="_blank" class="card-url">${escapeHtml(entry.url)}</a>
+        <a href="${escapeHtml(entry.url || '')}" target="_blank" class="card-url">${escapeHtml(entry.url || '')}</a>
         <div class="card-meta">
           <span>📅 ${new Date(entry.date).toLocaleDateString()}</span>
           <span>🖼️ ${entry.imageCount} images</span>
